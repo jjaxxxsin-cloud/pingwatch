@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0a0c0b">
+<title>PINGWATCH — Live OSINT Desk</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+:root {
+  --bg: #0a0c0b;
+  --panel: #121614;
+  --border: #1e2420;
+  --text: #e8e4d9;
+  --muted: #8a8578;
+  --amber: #e0a31a;
+  --hot: #e15a3a;
+  --signal: #6fbfa4;
+  --mil: #ff4d4d;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 14px; -webkit-font-smoothing: antialiased; }
+.app { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+.header { background: var(--panel); border-bottom: 1px solid var(--border); padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
+.header h1 { font-size: 16px; font-weight: 700; letter-spacing: 0.5px; color: var(--amber); }
+.header h1 span { color: var(--text); font-weight: 500; }
+.status { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--signal); animation: pulse 1.5s infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+.tabs { display: flex; background: var(--panel); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.tab { flex: 1; padding: 10px 4px; text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); border: none; background: none; cursor: pointer; border-bottom: 2px solid transparent; }
+.tab.active { color: var(--amber); border-bottom-color: var(--amber); }
+.content { flex: 1; overflow: hidden; position: relative; }
+.view { display: none; height: 100%; flex-direction: column; }
+.view.active { display: flex; }
+#map { flex: 1; background: #0d1110; }
+.list { flex: 1; overflow-y: auto; padding: 8px; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+.card:active { background: #1a1f1c; }
+.card-left { flex: 1; }
+.cs { font-weight: 700; color: var(--amber); font-size: 15px; }
+.meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.alt { font-size: 13px; font-weight: 600; color: var(--signal); }
+.sources { padding: 12px; overflow-y: auto; }
+.src { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+.src h3 { color: var(--amber); font-size: 13px; margin-bottom: 4px; }
+.src p { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.src a { color: var(--signal); text-decoration: none; font-size: 12px; }
+.stats { display: flex; gap: 8px; padding: 8px 12px; background: var(--panel); border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); flex-shrink: 0; }
+.stat { flex: 1; text-align: center; }
+.stat b { display: block; color: var(--text); font-size: 14px; }
+.leaflet-popup-content { font-size: 12px; }
+.leaflet-popup-content b { color: var(--amber); }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <h1>PING<span>WATCH</span></h1>
+    <div class="status">
+      <div class="dot"></div>
+      <span id="pingStatus">Pinging…</span>
+    </div>
+  </div>
+  <div class="tabs">
+    <button class="tab active" data-view="map">MAP</button>
+    <button class="tab" data-view="list">AIRCRAFT</button>
+    <button class="tab" data-view="local">LOCAL</button>
+    <button class="tab" data-view="sources">SOURCES</button>
+  </div>
+  <div class="content">
+    <div class="view active" id="view-map">
+      <div id="map"></div>
+    </div>
+    <div class="view" id="view-list">
+      <div class="list" id="milList"></div>
+    </div>
+    <div class="view" id="view-local">
+      <div class="list" id="localList"></div>
+    </div>
+    <div class="view" id="view-sources">
+      <div class="sources">
+        <div class="src">
+          <h3>adsb.lol — Military Feed</h3>
+          <p>Unfiltered ADS-B / MLAT. Primary live source. 500 req/day free.</p>
+          <a href="https://adsb.lol" target="_blank">adsb.lol ↗</a>
+        </div>
+        <div class="src">
+          <h3>WarWatchIntel.com</h3>
+          <p>Live OSINT hub — aircraft, HFGCS EAM, news desk. Uses adsb.lol + adsb.fi.</p>
+          <a href="https://www.warwatchintel.com/intel" target="_blank">warwatchintel.com ↗</a>
+        </div>
+        <div class="src">
+          <h3>StrikeMap.live</h3>
+          <p>Real-time military conflict intelligence. Telegram + AI-enriched strikes (Iran/Israel/US focus).</p>
+          <a href="https://www.strikemap.live" target="_blank">strikemap.live ↗</a>
+        </div>
+        <div class="src">
+          <h3>WorldMonitor.app</h3>
+          <p>Global OSINT dashboard — conflicts, military, markets, natural events. 1300+ sources.</p>
+          <a href="https://www.worldmonitor.app" target="_blank">worldmonitor.app ↗</a>
+        </div>
+        <div class="src">
+          <h3>ADS-B Exchange</h3>
+          <p>Largest independent ADS-B network. Community + paid API. Unfiltered military.</p>
+          <a href="https://www.adsbexchange.com" target="_blank">adsbexchange.com ↗</a>
+        </div>
+        <div class="src">
+          <h3>USGS Earthquakes</h3>
+          <p>Live significant + 2.5+ magnitude feeds. CORS-friendly.</p>
+          <a href="https://earthquake.usgs.gov/earthquakes/map/" target="_blank">USGS ↗</a>
+        </div>
+        <div class="src">
+          <h3>NASA FIRMS</h3>
+          <p>Thermal anomaly / active fire detections. Useful for strike corroboration.</p>
+          <a href="https://firms.modaps.eosdis.nasa.gov/map/" target="_blank">FIRMS map ↗</a>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="stats">
+    <div class="stat"><b id="milCount">—</b>MIL</div>
+    <div class="stat"><b id="localCount">—</b>LOCAL</div>
+    <div class="stat"><b id="quakeCount">—</b>QUAKES</div>
+    <div class="stat"><b id="pingCount">0</b>PINGS</div>
+  </div>
+</div>
+<script>
+const PROXY = "https://proxy.cors.dev/";
+const HOME = [29.027, -81.9927];
+let map, milLayer, localLayer, quakeLayer;
+let pingCount = 0;
+let milMarkers = {};
+let localMarkers = {};
+
+function initMap() {
+  map = L.map('map', { zoomControl: false, attributionControl: false }).setView(HOME, 6);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    maxZoom: 19
+  }).addTo(map);
+  milLayer = L.layerGroup().addTo(map);
+  localLayer = L.layerGroup().addTo(map);
+  quakeLayer = L.layerGroup().addTo(map);
+  L.circleMarker(HOME, { radius: 6, color: '#e0a31a', fillColor: '#e0a31a', fillOpacity: 0.8 }).addTo(map).bindPopup('Home');
+}
+
+function fmtAlt(a) {
+  if (a === 'ground' || a == null) return 'GND';
+  return Math.round(a).toLocaleString() + ' ft';
+}
+function fmtGs(g) {
+  if (!g) return '—';
+  return Math.round(g) + ' kt';
+}
+
+async function fetchMil() {
+  try {
+    const r = await fetch(PROXY + 'https://api.adsb.lol/v2/mil');
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    return d.ac || [];
+  } catch (e) {
+    console.warn('mil', e);
+    return [];
+  }
+}
+
+async function fetchLocal() {
+  try {
+    const url = `https://api.adsb.lol/v2/point/${HOME[0]}/${HOME[1]}/80`;
+    const r = await fetch(PROXY + url);
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    return d.ac || [];
+  } catch (e) {
+    console.warn('local', e);
+    return [];
+  }
+}
+
+async function fetchQuakes() {
+  try {
+    const r = await fetch('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson');
+    const d = await r.json();
+    return d.features || [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function renderMil(acs) {
+  milLayer.clearLayers();
+  milMarkers = {};
+  const list = document.getElementById('milList');
+  list.innerHTML = '';
+  document.getElementById('milCount').textContent = acs.length;
+  acs.slice(0, 80).forEach(ac => {
+    if (!ac.lat || !ac.lon) return;
+    const cs = (ac.flight || ac.hex || '???').trim();
+    const marker = L.circleMarker([ac.lat, ac.lon], {
+      radius: 5, color: '#ff4d4d', fillColor: '#ff4d4d', fillOpacity: 0.85, weight: 1
+    }).addTo(milLayer);
+    marker.bindPopup(`<b>${cs}</b><br>${ac.t || '?'} · ${fmtAlt(ac.alt_baro)} · ${fmtGs(ac.gs)}<br>hex ${ac.hex}`);
+    milMarkers[ac.hex] = marker;
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `<div class="card-left"><div class="cs">${cs}</div><div class="meta">${ac.t || '?'} · ${ac.hex} · ${ac.r || ''}</div></div><div class="alt">${fmtAlt(ac.alt_baro)}</div>`;
+    card.onclick = () => {
+      map.setView([ac.lat, ac.lon], 8);
+      document.querySelector('[data-view="map"]').click();
+      setTimeout(() => marker.openPopup(), 300);
+    };
+    list.appendChild(card);
+  });
+}
+
+function renderLocal(acs) {
+  localLayer.clearLayers();
+  const list = document.getElementById('localList');
+  list.innerHTML = '';
+  document.getElementById('localCount').textContent = acs.length;
+  acs.slice(0, 60).forEach(ac => {
+    if (!ac.lat || !ac.lon) return;
+    const cs = (ac.flight || ac.hex || '???').trim();
+    const isMil = ac.dbFlags === 1;
+    const color = isMil ? '#ff4d4d' : '#6fbfa4';
+    const marker = L.circleMarker([ac.lat, ac.lon], {
+      radius: 4, color, fillColor: color, fillOpacity: 0.8, weight: 1
+    }).addTo(localLayer);
+    marker.bindPopup(`<b>${cs}</b><br>${ac.t || '?'} · ${fmtAlt(ac.alt_baro)} · ${fmtGs(ac.gs)}<br>${isMil ? 'MIL' : 'CIV'}`);
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `<div class="card-left"><div class="cs" style="color:${color}">${cs}</div><div class="meta">${ac.t || '?'} · ${Math.round(ac.dst || 0)} nm · ${ac.hex}</div></div><div class="alt">${fmtAlt(ac.alt_baro)}</div>`;
+    card.onclick = () => {
+      map.setView([ac.lat, ac.lon], 9);
+      document.querySelector('[data-view="map"]').click();
+      setTimeout(() => marker.openPopup(), 300);
+    };
+    list.appendChild(card);
+  });
+}
+
+function renderQuakes(features) {
+  quakeLayer.clearLayers();
+  document.getElementById('quakeCount').textContent = features.length;
+  features.forEach(f => {
+    const [lon, lat] = f.geometry.coordinates;
+    const mag = f.properties.mag;
+    const r = Math.max(4, mag * 2);
+    L.circleMarker([lat, lon], {
+      radius: r, color: '#e0a31a', fillColor: '#e15a3a', fillOpacity: 0.6, weight: 1
+    }).addTo(quakeLayer).bindPopup(`<b>M${mag}</b><br>${f.properties.place}<br>${new Date(f.properties.time).toUTCString()}`);
+  });
+}
+
+async function tick() {
+  pingCount++;
+  document.getElementById('pingCount').textContent = pingCount;
+  document.getElementById('pingStatus').textContent = 'Live';
+  const [mil, local, quakes] = await Promise.all([fetchMil(), fetchLocal(), fetchQuakes()]);
+  renderMil(mil);
+  renderLocal(local);
+  renderQuakes(quakes);
+}
+
+document.querySelectorAll('.tab').forEach(t => {
+  t.onclick = () => {
+    document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+    document.querySelectorAll('.view').forEach(x => x.classList.remove('active'));
+    t.classList.add('active');
+    document.getElementById('view-' + t.dataset.view).classList.add('active');
+    if (t.dataset.view === 'map') setTimeout(() => map.invalidateSize(), 50);
+  };
+});
+
+initMap();
+tick();
+setInterval(tick, 8000);
+</script>
+</body>
+</html>
